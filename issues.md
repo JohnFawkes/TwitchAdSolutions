@@ -4,6 +4,15 @@
 
 If you're using the uBlock Origin version of the script you need to make sure that it's set up correctly based on the instructions in the README. Check the script is active by opening your browsers developer console, refreshing a stream, and searching for `hookWorkerFetch (vaft)` / `hookWorkerFetch (video-swap-new)`. If you don't see this, then the script isn't being injected and you need to find the reason why.
 
+Seeing that line means the script ran, not that it's working. It can run in an isolated context where its replacements never reach Twitch's own code. To check that the hooks actually landed, run this in the console on a stream:
+
+```js
+window.twitchAdSolutionsVersion              // the script loaded (a number, not undefined)
+Worker.toString().includes('twitchBlobUrl')  // the hook landed on the page's Worker (true)
+```
+
+If the first is a number but the second is `false`, the script is running somewhere isolated from the page and your userscript manager isn't giving it the page's context.
+
 If you're using Chrome with a Manifest V3 based userscript manager (e.g. Tampermonkey) you need to manually enable user script permissions in the extension settings:
 
 - Go to `chrome://extensions`
@@ -27,6 +36,16 @@ This is most common on midrolls. A midroll break follows your signed in session,
 ## The script don't work on mobile (m.twitch.tv)
 
 There are no plans of implementing the scripts on m.twitch.tv but there are other solutions which blocking ads on Twitch for mobile. See https://github.com/JohnFawkes/TwitchAdSolutions/blob/master/full-list.md
+
+## The scripts can't work in the Twitch Android / iOS app
+
+These are userscripts. They need an HTML document and a JavaScript context to be injected into, and they work by replacing `window.Worker` / `window.fetch` so they can rewrite the playlist before the player reads it. The Twitch mobile apps are native - there's no `window`, and the player fetches playlists in native code - so there is nothing for a userscript to attach to. No ad blocker setting changes this, including enabling a userscript in an ad blocker that is filtering the app.
+
+Filtering the app's traffic at all is a separate problem. It needs HTTPS filtering, which means the app has to trust the filtering app's certificate. On non-rooted Android a certificate can only go in the user store, and [per AdGuard](https://adguard.com/kb/adguard-for-android/features/rooted/) only a limited subset of apps (mostly browsers) trust that store; apps that only trust the system store need root. So a per-app filtering toggle being switched on doesn't mean the app's traffic is actually being decrypted.
+
+Even where it is, a filtering rule can't do what these scripts do. Rewriting the playlist text can only remove the ad segments, which is the same `(stripping)` state described above - no clean stream, so no playback. Getting a picture means fetching a *second* playlist with a different access token, and a filter rule can't make requests of its own. Blocking by hostname or DNS doesn't help either, because Twitch serves ad segments from the same hosts as the stream.
+
+For ad blocking in a mobile app, use something that controls the playlist request itself - `Xtra` or `ReVanced` in [full-list.md](https://github.com/JohnFawkes/TwitchAdSolutions/blob/master/full-list.md) - or watch in a mobile browser that supports userscripts.
 
 ## Long black screen during ads
 

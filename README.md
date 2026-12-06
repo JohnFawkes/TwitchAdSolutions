@@ -62,6 +62,17 @@ Userscript managers:
 
 *Greasemonkey doesn't work with the scripts.*
 
+The scripts have to run in the page's own JavaScript context. They replace `window.Worker` and `window.fetch` so that Twitch's own code picks up the replacements, which can't happen if the userscript manager runs the script in an isolated context. This is what the `@inject-into page` line in the userscript header asks for, and why not every manager works.
+
+[AdGuard](https://adguard.com/kb/general/userscripts/) can also host userscripts (on Windows, Mac and Android). It isn't known whether these scripts work there: AdGuard doesn't list `@inject-into` among the userscript properties it supports, so whether it gives the script the page's context or an isolated one hasn't been established. If you try it, you can check for yourself in the browser console on a stream:
+
+```js
+window.twitchAdSolutionsVersion              // the script loaded (a number, not undefined)
+Worker.toString().includes('twitchBlobUrl')  // the hook actually landed (true)
+```
+
+The second line is the one that matters. The script can load and log its startup line while its hooks sit on an isolated context, doing nothing.
+
 ## Issues with the scripts
 
 If the script doesn't work or you're experiencing freezing / buffering issues see [issues.md](issues.md)
