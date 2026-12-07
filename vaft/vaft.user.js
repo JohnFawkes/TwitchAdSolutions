@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAdSolutions (vaft)
 // @namespace    https://github.com/JohnFawkes/TwitchAdSolutions
-// @version      39.0.0
+// @version      40.0.0
 // @description  Multiple solutions for blocking Twitch ads (vaft)
 // @updateURL    https://github.com/JohnFawkes/TwitchAdSolutions/raw/master/vaft/vaft.user.js
 // @downloadURL  https://github.com/JohnFawkes/TwitchAdSolutions/raw/master/vaft/vaft.user.js
@@ -13,7 +13,7 @@
 // ==/UserScript==
 (function() {
     'use strict';
-    const ourTwitchAdSolutionsVersion = 26;// Used to prevent conflicts with outdated versions of the scripts
+    const ourTwitchAdSolutionsVersion = 27;// Used to prevent conflicts with outdated versions of the scripts
     if (typeof window.twitchAdSolutionsVersion !== 'undefined' && window.twitchAdSolutionsVersion >= ourTwitchAdSolutionsVersion) {
         console.log("skipping vaft as there's another script active. ourVersion:" + ourTwitchAdSolutionsVersion + " activeVersion:" + window.twitchAdSolutionsVersion);
         window.twitchAdSolutionsVersion = ourTwitchAdSolutionsVersion;
@@ -59,12 +59,17 @@
         scope.IsAdStrippingEnabled = true;
         scope.AdSegmentCache = new Map();
         scope.AllSegmentsAreAdSegments = false;
+        scope.SeekToLiveAfterAd = true;// After an ad break, catch back up to the live edge. Stripping leaves the player roughly a break-length behind, because nothing plays while the ad segments are being replaced
+        scope.SeekToLiveWindow = 15000;// How long (in milliseconds) after a break to keep trying, while the player gets going again
+        scope.SeekToLiveMinBehind = 5;// Only catch up when at least this far (in seconds) behind the buffer's leading edge, so normal low-latency drift is left alone
+        scope.SeekToLiveMargin = 0.5;// Land this far (in seconds) inside the buffered data rather than exactly on its edge, which would stall
         scope.MaxAdStrippingTime = 30000;// How long (in milliseconds) to sit on stripped ad segments with no clean stream before reloading the player to try for one again (0 disables)
         scope.DetectAdsBySegmentTitle = true;// Also treat a playlist as having ads when it contains segments which aren't titled 'live' (a fallback for when the ad daterange tag is missing / renamed)
         scope.RemoveAdTags = true;// Strip the ad metadata tags from the playlist handed to the player (stops the player running its own ad UI / ad timers when we can't swap to a clean stream)
         scope.UseFullAccessTokenQuery = false;// Set automatically when the PlaybackAccessToken persisted query hash is rejected
     }
     let isActivelyStrippingAds = false;
+    let seekToLiveDeadline = 0;
     let localStorageHookFailed = false;
     const twitchWorkers = [];
     const workerStringConflicts = [
@@ -213,6 +218,12 @@
                         doTwitchPlayerTask(true, false);
                     } else if (e.data.key == 'ReloadPlayer') {
                         doTwitchPlayerTask(false, true);
+                    } else if (e.data.key == 'AdsFinished') {
+                        if (SeekToLiveAfterAd) {
+                            // Don't seek right now - the player is still stalled and hasn't buffered anything
+                            // fresh yet. The buffering monitor retries across this window instead.
+                            seekToLiveDeadline = Date.now() + SeekToLiveWindow;
+                        }
                     }
                 });
                 this.addEventListener('message', async event => {
@@ -668,6 +679,9 @@
             streamInfo.NumStrippedAdSegments = 0;
             streamInfo.ActiveBackupPlayerType = null;
             streamInfo.RequestedAds.clear();
+            postMessage({
+                key: 'AdsFinished'
+            });
             if (streamInfo.IsUsingModifiedM3U8 || ReloadPlayerAfterAd) {
                 streamInfo.IsUsingModifiedM3U8 = false;
                 streamInfo.LastPlayerReload = Date.now();
@@ -875,6 +889,18 @@
                 };
             }
         }
+        if (seekToLiveDeadline) {
+            if (Date.now() > seekToLiveDeadline) {
+                seekToLiveDeadline = 0;
+            } else if (!isActivelyStrippingAds) {
+                // Resolved fresh each attempt: the post-ad reload builds a new media player
+                // instance, and the cached one can still look alive while its video element is dead
+                const current = getPlayerAndState();
+                if (current?.player && current?.state?.props?.content?.type === 'live' && seekToLiveEdge(current.player)) {
+                    seekToLiveDeadline = 0;
+                }
+            }
+        }
         const isLive = playerForMonitoringBuffering?.state?.props?.content?.type === 'live';
         if (playerBufferState.isLive && !isLive) {
             updateAdblockBanner({
@@ -883,6 +909,36 @@
         }
         playerBufferState.isLive = isLive;
         setTimeout(monitorPlayerBuffering, PlayerBufferingDelay);
+    }
+    function seekToLiveEdge(player) {
+        // Stripping feeds the player dummy segments, so playback can't advance while a break runs
+        // and it comes out of one about a break-length behind. Nothing moves the player forward
+        // again on its own, so jump to the newest buffered data.
+        try {
+            if (player.isPaused() || player.core?.paused) {
+                return false;
+            }
+            const video = player.getHTMLVideoElement?.();
+            if (!video || video.ended || !video.buffered || video.buffered.length === 0) {
+                return false;
+            }
+            const bufferEnd = video.buffered.end(video.buffered.length - 1);
+            const behind = bufferEnd - video.currentTime;
+            if (!(behind >= SeekToLiveMinBehind)) {
+                // Either already at the edge, or there's nothing fresh buffered yet - try again next tick
+                return false;
+            }
+            const target = bufferEnd - SeekToLiveMargin;
+            if (!(target > video.currentTime)) {
+                return false;
+            }
+            console.log('Catching up to live (was ' + behind.toFixed(1) + 's behind the buffer edge)');
+            video.currentTime = target;
+            return true;
+        } catch (err) {
+            console.log('Failed to catch up to live: ' + err);
+            return true;// Don't retry a throwing seek for the rest of the window
+        }
     }
     function updateAdblockBanner(data) {
         // Tracked outside the div check below - if the player div is missing when a break ends
