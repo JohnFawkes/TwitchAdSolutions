@@ -33,6 +33,19 @@ This is most common on midrolls. A midroll break follows your signed in session,
 - The `embed-ALT` entry in `BackupPlayerTypes` asks for the access token as a signed out viewer on a separate device id, which usually sits outside the break. It's tried last, so it only costs a request when the normal player types have all come back with ads. Remove it from `BackupPlayerTypes` if you'd rather it never requested a token without your account.
 - `MaxAdStrippingTime` (30000, in milliseconds) is how long the script will sit on stripped segments before reloading the player to try for a clean stream again. Lower it to retry sooner, raise it if the reloads are more disruptive than the wait, or set it to `0` to disable the retry and wait the break out.
 
+## You end up behind the live edge after an ad break
+
+Stripping replaces the ad segments with empty ones, so playback can't advance while a break is running - the player sits there with nothing to decode. The live edge keeps moving, and when real segments come back the player carries on from where it stalled, which is roughly a break-length behind. Nothing moves it forward again on its own, so that delay sticks for the rest of the stream. Removing `#EXT-X-TWITCH-PREFETCH` during ads adds to it, since that drops the player out of low latency for the duration.
+
+`vaft` catches back up after a break, controlled by these options:
+
+- `SeekToLiveAfterAd` (`true`) - jump to the newest buffered data once the break ends. Set it to `false` to keep the old behaviour and stay where playback stalled.
+- `SeekToLiveMinBehind` (`5`, seconds) - how far behind the buffer's leading edge playback has to be before it jumps, so ordinary low-latency drift is left alone. Raise it if it jumps when you'd rather it didn't.
+- `SeekToLiveWindow` (`15000`, milliseconds) - how long after a break it keeps trying, while the player gets going again. The player has usually buffered nothing fresh the moment a break ends, so the jump can't happen immediately.
+- `SeekToLiveMargin` (`0.5`, seconds) - how far inside the buffered data to land. Seeking exactly onto the edge stalls the player.
+
+It will never seek backwards, and it leaves the player alone if you've paused it. You'll see `Catching up to live` in the console when it fires.
+
 ## The script don't work on mobile (m.twitch.tv)
 
 There are no plans of implementing the scripts on m.twitch.tv but there are other solutions which blocking ads on Twitch for mobile. See https://github.com/JohnFawkes/TwitchAdSolutions/blob/master/full-list.md
