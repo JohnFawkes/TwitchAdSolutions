@@ -37,6 +37,18 @@ Alternatively:
   - If it fails to get a clean stream it removes ad segments (no playback until ad-free stream is found)
   - Not recommended, `vaft` is a better script
 
+### Kick
+
+- kick - [userscript](https://github.com/JohnFawkes/TwitchAdSolutions/raw/master/kick/kick.user.js)
+  - For `kick.com`, not Twitch. Opts the playback session out of ads outright, so there's nothing to detect, strip or wait out
+  - Userscript only - it hooks `fetch` on the page, so there's no uBlock Origin version
+
+Kick streams through Amazon IVS, which inserts its ads server side: they arrive in the same HLS playlist as the stream, so there's no ad request to block. IVS does take the decision from a claim in the playback token though, [`aws:ads-opt-out`](https://docs.aws.amazon.com/ivs/latest/LowLatencyUserGuide/server-side-ad-insertion.html), and Kick's public channel endpoint hands out a playback url that already carries it while the player's own playback request doesn't. The script spots an ad-serving playback url in a response and swaps in the opted-out one before the player starts.
+
+That claim is read once, when playback initialises, and not again for the rest of the session, which is why this needs none of what the Twitch scripts do - no ad detection, no backup stream, no segment stripping, no touching the player. It also means the swap has to land before playback starts, so the script runs at `document-start`.
+
+If it works you'll see `kick: opted the playback session out of ads` in the console once per stream. It leaves the stream alone and says why if the channel lookup fails or comes back without the claim.
+
 ## Applying a script (uBlock Origin)
 
 - Navigate to the uBlock Origin Dashboard (the extension options)
