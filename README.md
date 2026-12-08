@@ -47,7 +47,29 @@ Kick streams through Amazon IVS, which inserts its ads server side: they arrive 
 
 That claim is read once, when playback initialises, and not again for the rest of the session, which is why this needs none of what the Twitch scripts do - no ad detection, no backup stream, no segment stripping, no touching the player. It also means the swap has to land before playback starts, so the script runs at `document-start`.
 
-If it works you'll see `kick: opted the playback session out of ads` in the console once per stream. It leaves the stream alone and says why if the channel lookup fails or comes back without the claim.
+The IVS player SDK doesn't use the swapped url as given. It takes the token off it and rebuilds the request around it, appending its own parameters (`player_version`, `browser_family`, `supported_codecs` and so on) and putting `token` last:
+
+```
+.../channel.<id>.m3u8?browser_family=firefox&...&player_version=1.56.2&...&token=<the swapped token>
+```
+
+So what has to be right is the **token** on the url the script substitutes. Nothing else about that url is guaranteed to survive, and a change that moved the opt-out anywhere other than the token would silently stop working.
+
+You'll see `kick: opted the playback session out of ads` in the console, once each time the player asks for the master playlist - more than once per stream, since those tokens expire after a few minutes and each re-request goes through the hook again. Repeats reuse the cached url, so they cost no extra channel lookup. It leaves the stream alone and says why if the channel lookup fails or comes back without the claim.
+
+To check it reached the player rather than just firing, run this on a stream and look for `ads-opt-out: true`:
+
+```js
+performance.getEntriesByType('resource').map(e => e.name)
+  .filter(n => n.includes('playback.live-video.net'))
+  .forEach((n, i) => {
+    const m = /[?&]token=([^&]+)/.exec(n);
+    if (!m) { console.log(i, 'no token', n.slice(0, 60)); return; }
+    let p = decodeURIComponent(m[1]).split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    p += '='.repeat((4 - p.length % 4) % 4);
+    console.log(i, 'ads-opt-out:', JSON.parse(atob(p))['aws:ads-opt-out'] === true);
+  });
+```
 
 ## Applying a script (uBlock Origin)
 
